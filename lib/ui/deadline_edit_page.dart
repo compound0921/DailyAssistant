@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart'
+    show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
@@ -108,11 +110,8 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
         return;
       }
       if (mode == _DueMode.remaining) {
-        final difference = _dueAt.difference(_nowToMinute());
-        _remaining = difference > Duration.zero
-            ? Duration(minutes: difference.inMinutes)
-            : const Duration(hours: 1);
-        _dueAt = _nowToMinute().add(_remaining);
+        _remaining = Duration.zero;
+        _durationError = null;
         _syncRemainingControllers();
       }
       _mode = mode;
@@ -129,6 +128,7 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
     setState(() {
       _remaining = duration;
       _dueAt = _nowToMinute().add(duration);
+      _durationError = null;
       _syncRemainingControllers();
     });
   }
@@ -142,22 +142,89 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
     final duration = Duration(days: days, hours: hours, minutes: minutes);
     setState(() {
       _remaining = duration;
-      _dueAt = _nowToMinute().add(duration);
+      if (duration > Duration.zero) {
+        _dueAt = _nowToMinute().add(duration);
+        _durationError = null;
+      }
     });
   }
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
+    final today = DateUtils.dateOnly(now);
+    var selected = DateUtils.dateOnly(_dueAt);
+    var calendarKey = 0;
+    final first = DateTime(now.year - 1);
+    final last = DateTime(now.year + 6, 12, 31);
+    final picked = await showDialog<DateTime>(
       context: context,
-      initialDate: _dueAt,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 6, 12, 31),
-      helpText: '选择截止日期',
-      cancelText: '取消',
-      confirmText: '确定',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final theme = Theme.of(context);
+          return AlertDialog(
+            title: const Text('选择截止日期'),
+            contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            content: SizedBox(
+              width: 340,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      formatDate(selected),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final item in [
+                          ('今天', today),
+                          ('明天', today.add(const Duration(days: 1))),
+                          ('下周', today.add(Duration(days: 8 - today.weekday))),
+                        ])
+                          ChoiceChip(
+                            label: Text(item.$1),
+                            selected: DateUtils.isSameDay(selected, item.$2),
+                            onSelected: (_) => setDialogState(() {
+                              selected = item.$2;
+                              calendarKey++;
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    CalendarDatePicker(
+                      key: ValueKey(calendarKey),
+                      initialDate: selected,
+                      firstDate: selected.isBefore(first) ? selected : first,
+                      lastDate: selected.isAfter(last) ? selected : last,
+                      currentDate: today,
+                      onDateChanged: (date) =>
+                          setDialogState(() => selected = date),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, selected),
+                child: const Text('确定'),
+              ),
+            ],
+          );
+        },
+      ),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       _dueAt = DateTime(
         picked.year,
@@ -170,18 +237,12 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
   }
 
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+    final picked = await showDialog<TimeOfDay>(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_dueAt),
-      helpText: '选择截止时间',
-      cancelText: '取消',
-      confirmText: '确定',
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
+      builder: (context) =>
+          _DeadlineTimeDialog(initial: TimeOfDay.fromDateTime(_dueAt)),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       _dueAt = DateTime(
         _dueAt.year,
@@ -411,16 +472,22 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
           ListTile(
             leading: const Icon(Icons.event_outlined),
             title: const Text('截止日期'),
-            subtitle: Text(formatDate(_dueAt)),
-            trailing: const Icon(Icons.edit_outlined),
+            subtitle: Text(
+              formatDate(_dueAt),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            trailing: const Icon(Icons.chevron_right),
             onTap: _pickDate,
           ),
           const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.schedule),
             title: const Text('截止时间'),
-            subtitle: Text(formatMinutes(_dueAt.hour * 60 + _dueAt.minute)),
-            trailing: const Icon(Icons.edit_outlined),
+            subtitle: Text(
+              formatMinutes(_dueAt.hour * 60 + _dueAt.minute),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            trailing: const Icon(Icons.chevron_right),
             onTap: _pickTime,
           ),
         ],
@@ -460,7 +527,10 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(formatDueMoment(_dueAt), style: theme.textTheme.bodyMedium),
+            Text(
+              _remaining > Duration.zero ? formatDueMoment(_dueAt) : '请选择剩余时长',
+              style: theme.textTheme.bodyMedium,
+            ),
             const SizedBox(height: 4),
             Text(
               '选择时长后立即换算成固定截止时间。',
@@ -497,4 +567,184 @@ class _DeadlineEditPageState extends State<DeadlineEditPage> {
       onChanged: (_) => _onCustomDurationChanged(),
     );
   }
+}
+
+class _DeadlineTimeDialog extends StatefulWidget {
+  const _DeadlineTimeDialog({required this.initial});
+
+  final TimeOfDay initial;
+
+  @override
+  State<_DeadlineTimeDialog> createState() => _DeadlineTimeDialogState();
+}
+
+class _DeadlineTimeDialogState extends State<_DeadlineTimeDialog> {
+  late TimeOfDay _selected = widget.initial;
+  late final _hour = TextEditingController(text: _twoDigits(_selected.hour));
+  late final _minute = TextEditingController(
+    text: _twoDigits(_selected.minute),
+  );
+  bool _typing = false;
+  int _wheelKey = 0;
+  String? _error;
+
+  String _twoDigits(int value) => value.toString().padLeft(2, '0');
+
+  @override
+  void dispose() {
+    _hour.dispose();
+    _minute.dispose();
+    super.dispose();
+  }
+
+  void _select(TimeOfDay time, {bool resetWheel = true}) {
+    setState(() {
+      _selected = time;
+      _hour.text = _twoDigits(time.hour);
+      _minute.text = _twoDigits(time.minute);
+      _error = null;
+      if (resetWheel) _wheelKey++;
+    });
+  }
+
+  bool _readInput() {
+    final hour = int.tryParse(_hour.text);
+    final minute = int.tryParse(_minute.text);
+    if (hour == null ||
+        hour < 0 ||
+        hour > 23 ||
+        minute == null ||
+        minute < 0 ||
+        minute > 59) {
+      setState(() => _error = '请输入有效的 24 小时时间');
+      return false;
+    }
+    _select(TimeOfDay(hour: hour, minute: minute));
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('选择截止时间'),
+      content: SizedBox(
+        width: 300,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${_twoDigits(_selected.hour)}:${_twoDigits(_selected.minute)}',
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    label: Text('滚轮'),
+                    icon: Icon(Icons.schedule),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    label: Text('输入'),
+                    icon: Icon(Icons.keyboard_outlined),
+                  ),
+                ],
+                selected: {_typing},
+                showSelectedIcon: false,
+                onSelectionChanged: (values) {
+                  if (_typing && !_readInput()) return;
+                  setState(() => _typing = values.first);
+                },
+              ),
+              const SizedBox(height: 12),
+              if (_typing)
+                Row(
+                  children: [
+                    Expanded(child: _timeField(_hour, '小时')),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(':'),
+                    ),
+                    Expanded(child: _timeField(_minute, '分钟')),
+                  ],
+                )
+              else
+                SizedBox(
+                  height: 160,
+                  child: CupertinoDatePicker(
+                    key: ValueKey(_wheelKey),
+                    mode: CupertinoDatePickerMode.time,
+                    use24hFormat: true,
+                    initialDateTime: DateTime(
+                      2026,
+                      1,
+                      1,
+                      _selected.hour,
+                      _selected.minute,
+                    ),
+                    onDateTimeChanged: (date) => _select(
+                      TimeOfDay.fromDateTime(date),
+                      resetWheel: false,
+                    ),
+                  ),
+                ),
+              if (_error != null)
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final time in [
+                    const TimeOfDay(hour: 12, minute: 0),
+                    const TimeOfDay(hour: 18, minute: 0),
+                    const TimeOfDay(hour: 23, minute: 59),
+                  ])
+                    ChoiceChip(
+                      label: Text(
+                        '${_twoDigits(time.hour)}:${_twoDigits(time.minute)}',
+                      ),
+                      selected: _selected == time,
+                      onSelected: (_) => _select(time),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (!_typing || _readInput()) Navigator.pop(context, _selected);
+          },
+          child: const Text('确定'),
+        ),
+      ],
+    );
+  }
+
+  Widget _timeField(TextEditingController controller, String label) =>
+      TextField(
+        controller: controller,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(2),
+        ],
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+      );
 }

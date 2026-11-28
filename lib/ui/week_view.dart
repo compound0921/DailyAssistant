@@ -7,6 +7,7 @@ import '../jiaowu/jiaowu_models.dart';
 import '../jiaowu/schedule_adjustments.dart';
 import '../models/timetable.dart';
 import '../models/timetable_appearance.dart';
+import 'selection_sheet.dart';
 import 'timetable_colors.dart';
 import 'timetable_format.dart';
 
@@ -295,17 +296,26 @@ class _WeekTimetableViewState extends State<WeekTimetableView> {
           ),
           Expanded(
             child: Center(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int>(
-                  value: _selectedWeek,
-                  borderRadius: BorderRadius.circular(12),
-                  items: [
-                    for (var week = 1; week <= _weekCount; week++)
-                      DropdownMenuItem(value: week, child: Text('第 $week 周')),
+              child: TextButton(
+                onPressed: () async {
+                  final week = await showSingleSelectionSheet<int>(
+                    context: context,
+                    title: '选择周次',
+                    selected: _selectedWeek,
+                    options: [
+                      for (var week = 1; week <= _weekCount; week++)
+                        (week, '第 $week 周'),
+                    ],
+                  );
+                  if (week != null && mounted) _selectWeek(week);
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('第 $_selectedWeek 周'),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.expand_more, size: 18),
                   ],
-                  onChanged: (week) {
-                    if (week != null) _selectWeek(week);
-                  },
                 ),
               ),
             ),
@@ -1381,73 +1391,81 @@ class _TimeSliderRow extends StatelessWidget {
 Future<void> showTimetableInfo(BuildContext context, Timetable timetable) {
   final warnings = timetable.lastImport?.warnings ?? const <String>[];
 
-  return showDialog<void>(
+  return showSelectionSheet<void>(
     context: context,
+    title: '课表信息',
     builder: (context) {
       final theme = Theme.of(context);
       final lastImport = timetable.lastImport;
-      return AlertDialog(
-        title: const Text('课表信息'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primaryContainer,
+              borderRadius: BorderRadius.circular(14),
+            ),
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '第 1 周周一 ${formatDate(timetable.semester.startDate)}'
-                  ' · 共 ${timetable.semester.weekCount} 周',
-                  style: theme.textTheme.bodyMedium,
+                  '学期概览',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${timetable.semester.weekCount} 周 · ${timetable.courses.length} 门课程',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: theme.colorScheme.onPrimaryContainer,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${timetable.courses.length} 门课程 · '
-                  '${timetable.meetings.length} 个上课时段',
-                  style: theme.textTheme.bodyMedium,
+                  '第 1 周周一 ${formatDate(timetable.semester.startDate)} · ${timetable.meetings.length} 个上课时段',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onPrimaryContainer,
+                  ),
                 ),
-                if (lastImport != null) ...[
-                  const Divider(height: 24),
-                  Text(
-                    '来源：${lastImport.source.label}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    '文件：${lastImport.fileName}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    '导入时间：${formatDateTime(lastImport.importedAt)}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-                if (warnings.isNotEmpty) ...[
-                  const Divider(height: 24),
-                  Text(
-                    '导入提示（${warnings.length}）',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  for (final warning in warnings)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        '· $warning',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                ],
               ],
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
-          ),
+          if (lastImport != null) ...[
+            const Divider(height: 24),
+            Text('导入信息', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            _DetailRow(
+              icon: Icons.source_outlined,
+              text: lastImport.source.label,
+            ),
+            _DetailRow(
+              icon: Icons.description_outlined,
+              text: lastImport.fileName,
+            ),
+            _DetailRow(
+              icon: Icons.schedule_outlined,
+              text: formatDateTime(lastImport.importedAt),
+            ),
+          ],
+          if (warnings.isNotEmpty) ...[
+            const Divider(height: 24),
+            Text(
+              '导入提示（${warnings.length}）',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+            const SizedBox(height: 4),
+            for (final warning in warnings)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('· $warning', style: theme.textTheme.bodySmall),
+              ),
+          ],
         ],
       );
     },

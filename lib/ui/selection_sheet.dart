@@ -13,13 +13,18 @@ Future<T?> showSelectionSheet<T>({
       maxHeight: MediaQuery.sizeOf(sheetContext).height * .8,
     ),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        MediaQuery.sizeOf(sheetContext).width >= 600 ? 16 : 0,
+        20,
+        20 + MediaQuery.paddingOf(sheetContext).bottom,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
-              Expanded(child: Text(title, style: theme.textTheme.titleMedium)),
+              Expanded(child: Text(title, style: theme.textTheme.titleLarge)),
               IconButton(
                 tooltip: '关闭',
                 onPressed: () => Navigator.pop(sheetContext),
@@ -27,7 +32,7 @@ Future<T?> showSelectionSheet<T>({
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Flexible(child: SingleChildScrollView(child: builder(sheetContext))),
         ],
       ),
@@ -74,18 +79,25 @@ Future<T?> showSingleSelectionSheet<T>({
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final (value, label) in options)
-          ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              selected: value == selected,
+              selectedColor: theme.colorScheme.onSurface,
+              selectedTileColor: theme.colorScheme.primaryContainer,
+              title: Text(label, style: theme.textTheme.bodyLarge),
+              trailing: value == selected
+                  ? Icon(
+                      Icons.check,
+                      color: theme.colorScheme.primary,
+                      size: 22,
+                    )
+                  : null,
+              onTap: () => Navigator.pop(context, value),
             ),
-            selected: value == selected,
-            selectedColor: theme.colorScheme.onSurface,
-            selectedTileColor: theme.colorScheme.primaryContainer,
-            title: Text(label, style: theme.textTheme.bodyLarge),
-            trailing: value == selected
-                ? Icon(Icons.check, color: theme.colorScheme.primary, size: 22)
-                : null,
-            onTap: () => Navigator.pop(context, value),
           ),
       ],
     );

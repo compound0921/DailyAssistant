@@ -4,15 +4,32 @@ import 'package:daily_assistant/app.dart';
 import 'package:daily_assistant/data/deadline_repository.dart';
 import 'package:daily_assistant/data/settings_repository.dart';
 import 'package:daily_assistant/data/timetable_repository.dart';
+import 'package:daily_assistant/jiaowu/jiaowu_models.dart';
+import 'package:daily_assistant/jiaowu/jiaowu_service.dart';
+import 'package:daily_assistant/jiaowu/jiaowu_session_store.dart';
 import 'package:daily_assistant/models/deadline.dart';
 import 'package:daily_assistant/models/timetable.dart';
 import 'package:daily_assistant/models/timetable_store.dart';
 import 'package:daily_assistant/ui/week_view.dart';
+import 'package:daily_assistant/ui/jiaowu_page.dart';
 import 'package:daily_assistant/ui/swipe_action_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _ExamDisplayService extends JiaowuService {
+  _ExamDisplayService(this.snapshot);
+
+  final JiaowuSnapshot snapshot;
+
+  @override
+  Future<JiaowuStoredState> loadStoredState() async =>
+      const JiaowuStoredState();
+
+  @override
+  Future<JiaowuSnapshot> loadSnapshot() async => snapshot;
+}
 
 Timetable buildTimetable({
   String courseName = '高等数学',
@@ -123,6 +140,43 @@ Future<void> openSchedule(WidgetTester tester) async {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('教务考试安排隐藏已结束考试并保留进行中的考试', (tester) async {
+    final now = DateTime.now();
+    final snapshot = JiaowuSnapshot(
+      fetchedAt: now,
+      exams: [
+        JiaowuExam(
+          externalId: 'finished',
+          courseName: '已结束考试',
+          startAt: now.subtract(const Duration(hours: 2)),
+          endAt: now.subtract(const Duration(hours: 1)),
+          showOnHome: true,
+        ),
+        JiaowuExam(
+          externalId: 'ongoing',
+          courseName: '正在考试',
+          startAt: now.subtract(const Duration(minutes: 30)),
+          endAt: now.add(const Duration(minutes: 30)),
+        ),
+        JiaowuExam(
+          externalId: 'upcoming',
+          courseName: '未来考试',
+          startAt: now.add(const Duration(days: 1)),
+          endAt: now.add(const Duration(days: 1, hours: 2)),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: JiaowuPage(service: _ExamDisplayService(snapshot))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已结束考试'), findsNothing);
+    expect(find.text('正在考试'), findsOneWidget);
+    expect(find.text('未来考试'), findsOneWidget);
+    expect(find.text('2 场'), findsOneWidget);
+    expect(snapshot.exams, hasLength(3));
   });
 
   testWidgets('整轮同步结束后只提示一次，失败信息合并且重复刷新共用任务', (tester) async {
@@ -283,6 +337,8 @@ void main() {
     expect(find.text('高等数学'), findsOneWidget);
     await tester.tap(find.text('课表 A'));
     await tester.pumpAndSettle();
+    expect(find.text('切换课表'), findsOneWidget);
+    expect(find.byIcon(Icons.check), findsOneWidget);
     await tester.tap(find.text('课表 B').last);
     await tester.pumpAndSettle();
 
@@ -543,6 +599,15 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '剩余一小时');
     await tester.tap(find.text('按剩余时长'));
     await tester.pumpAndSettle();
+    for (final label in ['天', '小时', '分钟']) {
+      final field = tester.widget<TextField>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField && widget.decoration?.labelText == label,
+        ),
+      );
+      expect(field.controller?.text, '0');
+    }
     await tester.tap(find.text('1 小时'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
@@ -551,6 +616,44 @@ void main() {
     expect(find.text('剩余一小时'), findsOneWidget);
     expect(find.text('待完成 (1)'), findsOneWidget);
     expect(find.textContaining('剩余'), findsWidgets);
+  });
+
+  testWidgets('日程支持快捷日期和手动输入截止时间', (tester) async {
+    await tester.pumpWidget(
+      DailyAssistantApp(repository: TimetableRepository()),
+    );
+    await tester.pumpAndSettle();
+    await openSchedule(tester);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '日期时间测试');
+    await tester.tap(find.text('截止日期'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarDatePicker), findsOneWidget);
+    await tester.tap(find.text('明天'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('截止时间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('输入'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    final fields = find.descendant(
+      of: dialog,
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), '17');
+    await tester.enterText(fields.at(1), '25');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final due = (await DeadlineRepository().load())
+        .singleWhere((item) => item.title == '日期时间测试')
+        .dueAt!;
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    expect(due, DateTime(tomorrow.year, tomorrow.month, tomorrow.day, 17, 25));
   });
 
   testWidgets('日程标签可多选并保存', (tester) async {

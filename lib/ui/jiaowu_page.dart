@@ -502,7 +502,10 @@ class _JiaowuPageState extends State<JiaowuPage> {
   }
 
   Widget _buildExamsCard(ThemeData theme, JiaowuSnapshot snapshot) {
-    final exams = snapshot.exams;
+    final now = DateTime.now();
+    final exams = snapshot.exams
+        .where((exam) => exam.endAt.isAfter(now))
+        .toList();
     if (exams.isEmpty) {
       return Card(
         child: Padding(
@@ -521,7 +524,6 @@ class _JiaowuPageState extends State<JiaowuPage> {
       );
     }
 
-    final now = DateTime.now();
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(

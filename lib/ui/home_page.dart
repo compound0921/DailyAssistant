@@ -1092,27 +1092,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final active = _active;
     final style = Theme.of(context).textTheme.titleLarge;
 
-    return PopupMenuButton<String>(
-      enabled: entries.length > 1,
-      padding: EdgeInsets.zero,
-      tooltip: entries.length > 1 ? '切换课表' : '课表',
-      onSelected: _switchTimetable,
-      itemBuilder: (_) => [
-        for (final entry in entries)
-          PopupMenuItem(value: entry.id, child: Text(entry.name)),
-      ],
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(
-              active?.name ?? '课表',
-              overflow: TextOverflow.ellipsis,
-              style: style,
+    return Tooltip(
+      message: entries.length > 1 ? '切换课表' : '课表',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: entries.length > 1
+            ? () async {
+                final id = await showSingleSelectionSheet<String>(
+                  context: context,
+                  title: '切换课表',
+                  selected: active?.id ?? '',
+                  options: [
+                    for (final entry in entries) (entry.id, entry.name),
+                  ],
+                );
+                if (id != null && mounted) _switchTimetable(id);
+              }
+            : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                active?.name ?? '课表',
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
             ),
-          ),
-          if (entries.length > 1) const Icon(Icons.arrow_drop_down),
-        ],
+            if (entries.length > 1) ...[
+              const SizedBox(width: 4),
+              const Icon(Icons.expand_more, size: 20),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -2254,6 +2266,7 @@ class _HomeDeadlinePreviewState extends State<_HomeDeadlinePreview> {
                           )
                         else
                           SwipeActionRow(
+                            key: ValueKey(items[index].id),
                             backgroundColor: cardColor,
                             onFullSwipe: () => widget.onToggle(items[index]),
                             actions: [

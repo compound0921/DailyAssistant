@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:daily_assistant/app.dart';
 import 'package:daily_assistant/data/deadline_repository.dart';
 import 'package:daily_assistant/data/timetable_repository.dart';
@@ -29,13 +31,22 @@ class _Transport extends LanSyncTransport {
   }
 
   @override
-  Future<LanSyncSnapshot> receive(String code) async => LanSyncSnapshot(
-    capturedAt: DateTime(2026),
-    timetables: TimetableStore.empty,
-    deadlines: const [],
-    exams: const [],
-    examOrder: const [],
-  );
+  Future<List<LanSyncDevice>> discover({
+    Duration timeout = const Duration(seconds: 3),
+    InternetAddress? target,
+  }) async => const [
+    LanSyncDevice(name: '测试发送设备', host: '192.168.1.10', port: 12345),
+  ];
+
+  @override
+  Future<LanSyncSnapshot> receive(LanSyncDevice device) async =>
+      LanSyncSnapshot(
+        capturedAt: DateTime(2026),
+        timetables: TimetableStore.empty,
+        deadlines: const [],
+        exams: const [],
+        examOrder: const [],
+      );
 }
 
 void main() {
@@ -93,8 +104,8 @@ void main() {
       );
       await tester.tap(find.text('接收并覆盖'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'test-code');
-      await tester.tap(find.text('获取发送端数据'));
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.text('测试发送设备'));
       await tester.pumpAndSettle();
       expect((await DeadlineRepository().load()).single.id, 'old');
       expect(applied, 0);

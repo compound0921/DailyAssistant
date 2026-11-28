@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../lan_sync/lan_sync_snapshot.dart';
 import '../lan_sync/lan_sync_transport.dart';
@@ -30,12 +29,12 @@ class LanSyncPage extends StatefulWidget {
 class _LanSyncPageState extends State<LanSyncPage> {
   late final _transport = widget.transport ?? LanSyncTransport();
   late final _store = widget.store ?? LanSyncStore();
-  final _code = TextEditingController();
+  List<LanSyncDevice> _devices = [];
+  LanSyncDevice? _selectedDevice;
   _SyncRole _role = _SyncRole.send;
   LanSyncShare? _share;
   LanSyncSnapshot? _outgoing;
   LanSyncSnapshot? _incoming;
-  String? _address;
   String? _status;
   String? _error;
   bool _busy = false;
@@ -67,7 +66,6 @@ class _LanSyncPageState extends State<LanSyncPage> {
   void dispose() {
     unawaited(_share?.close());
     _transport.dispose();
-    _code.dispose();
     super.dispose();
   }
 
@@ -99,7 +97,7 @@ class _LanSyncPageState extends State<LanSyncPage> {
             setState(() => _status = '数据已传出，接收端确认覆盖后生效');
           }
         },
-        onExpired: () => unawaited(_stopSharing('连接码已过期，请重新开启发送')),
+        onExpired: () => unawaited(_stopSharing('发送已过期，请重新开启发送')),
       );
       if (!mounted) {
         await share.close();
@@ -108,8 +106,7 @@ class _LanSyncPageState extends State<LanSyncPage> {
       setState(() {
         _outgoing = snapshot;
         _share = share;
-        _address = share.addresses.first;
-        _status = '正在等待接收端连接，连接码 10 分钟内有效';
+        _status = '正在等待接收端连接，发送 10 分钟内有效';
       });
     } catch (error) {
       if (mounted) setState(() => _error = _describe(error));
@@ -118,16 +115,35 @@ class _LanSyncPageState extends State<LanSyncPage> {
     }
   }
 
-  Future<void> _receive() async {
-    FocusScope.of(context).unfocus();
+  Future<void> _search() async {
     setState(() {
+      _busy = true;
+      _error = null;
+      _devices = [];
+      _selectedDevice = null;
+      _incoming = null;
+      _received = false;
+    });
+    try {
+      final devices = await _transport.discover();
+      if (mounted) setState(() => _devices = devices);
+    } catch (error) {
+      if (mounted) setState(() => _error = _describe(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _receive(LanSyncDevice device) async {
+    setState(() {
+      _selectedDevice = device;
       _busy = true;
       _error = null;
       _incoming = null;
       _received = false;
     });
     try {
-      final incoming = await _transport.receive(_code.text);
+      final incoming = await _transport.receive(device);
       if (mounted) setState(() => _incoming = incoming);
     } catch (error) {
       if (mounted) setState(() => _error = _describe(error));
@@ -233,6 +249,9 @@ class _LanSyncPageState extends State<LanSyncPage> {
                               _role = selection.first;
                               _error = null;
                             });
+                            if (_role == _SyncRole.receive) {
+                              unawaited(_search());
+                            }
                           },
                   ),
                   const SizedBox(height: AppSpacing.xl),
@@ -240,7 +259,7 @@ class _LanSyncPageState extends State<LanSyncPage> {
                     Text('发送课表、日程、考试和排序', style: theme.textTheme.titleMedium),
                     const SizedBox(height: AppSpacing.sm),
                     const Text(
-                      '开启后，在另一台设备选择“接收并覆盖”，输入此处的连接码。账号、密码和 Cookie 不会传输。',
+                      '开启后，在另一台设备选择“接收并覆盖”，搜索并选择本机。账号、密码和 Cookie 不会传输。同一局域网的设备均可请求数据，请仅在可信网络或个人热点开启发送。',
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     if (_share == null)
@@ -255,48 +274,19 @@ class _LanSyncPageState extends State<LanSyncPage> {
                         style: theme.textTheme.titleSmall,
                       ),
                       const SizedBox(height: AppSpacing.md),
-                      if (_share!.addresses.length > 1) ...[
-                        DropdownButtonFormField<String>(
-                          initialValue: _address,
-                          decoration: const InputDecoration(
-                            labelText: '发送地址',
-                            border: OutlineInputBorder(),
+                      Card(
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.wifi_tethering,
+                            color: theme.colorScheme.primary,
                           ),
-                          items: [
-                            for (final address in _share!.addresses)
-                              DropdownMenuItem(
-                                value: address,
-                                child: Text(address),
-                              ),
-                          ],
-                          onChanged: (value) =>
-                              setState(() => _address = value),
+                          title: Text(_share!.name),
+                          subtitle: Text(_share!.addresses.join(' · ')),
+                          trailing: const Icon(Icons.check_circle_outline),
                         ),
-                        const SizedBox(height: AppSpacing.sm),
-                        const Text('有多个网卡时，选择与另一台设备处于同一局域网的地址。'),
-                        const SizedBox(height: AppSpacing.md),
-                      ],
-                      SelectableText(
-                        _share!.codeFor(_address!),
-                        style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.sm),
-                      const Text(
-                        '连接码包含临时访问密钥，请只交给自己的另一台设备。切到后台仍保持发送，离开此页会停止发送。',
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      FilledButton.icon(
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: _share!.codeFor(_address!)),
-                          );
-                          if (mounted) {
-                            setState(() => _status = '连接码已复制，请在另一台设备粘贴');
-                          }
-                        },
-                        icon: const Icon(Icons.copy_outlined),
-                        label: const Text('复制连接码'),
-                      ),
+                      const Text('切到后台仍保持发送，离开此页会停止发送。'),
                       const SizedBox(height: AppSpacing.sm),
                       OutlinedButton(
                         onPressed: _stopSharing,
@@ -308,49 +298,37 @@ class _LanSyncPageState extends State<LanSyncPage> {
                     const SizedBox(height: AppSpacing.sm),
                     const Text('先获取并查看对方的数据条数，确认后才覆盖。本机原有课表、日程、考试和排序不会合并。'),
                     const SizedBox(height: AppSpacing.lg),
-                    TextField(
-                      controller: _code,
-                      enabled: !working,
-                      minLines: 2,
-                      maxLines: 5,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: const InputDecoration(
-                        labelText: '发送端连接码',
-                        hintText: 'DA-LAN1:…',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => setState(() {
-                        _incoming = null;
-                        _received = false;
-                        _error = null;
-                      }),
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: working
-                            ? null
-                            : () async {
-                                final data = await Clipboard.getData(
-                                  Clipboard.kTextPlain,
-                                );
-                                if (!mounted) return;
-                                setState(() {
-                                  _code.text = data?.text ?? '';
-                                  _incoming = null;
-                                  _received = false;
-                                });
-                              },
-                        icon: const Icon(Icons.content_paste, size: 18),
-                        label: const Text('粘贴连接码'),
-                      ),
-                    ),
                     FilledButton.icon(
-                      onPressed: working ? null : _receive,
-                      icon: const Icon(Icons.download_outlined),
-                      label: Text(_busy ? '正在获取…' : '获取发送端数据'),
+                      onPressed: working ? null : _search,
+                      icon: const Icon(Icons.wifi_find),
+                      label: Text(
+                        _busy && _selectedDevice == null ? '正在搜索…' : '重新搜索设备',
+                      ),
                     ),
+                    const SizedBox(height: AppSpacing.md),
+                    if (_devices.isEmpty && !_busy)
+                      const Text('未发现正在发送的设备，请在另一台设备开启发送后重新搜索。'),
+                    for (final device in _devices) ...[
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.devices_outlined),
+                          title: Text(device.name),
+                          subtitle: Text(device.host),
+                          selected: identical(device, _selectedDevice),
+                          trailing: identical(device, _selectedDevice) && _busy
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.chevron_right),
+                          onTap: working ? null : () => _receive(device),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
                     if (_incoming != null) ...[
                       const SizedBox(height: AppSpacing.xl),
                       Text(

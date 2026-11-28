@@ -187,7 +187,7 @@ void main() {
   );
 
   test(
-    'encrypted loopback transfer handles TCP segmentation and invalid keys',
+    'discovers a sender and transfers encrypted data without a code',
     () async {
       final sender = LanSyncTransport();
       final receiver = LanSyncTransport();
@@ -195,27 +195,33 @@ void main() {
       final share = await sender.share(
         snapshot,
         bindAddress: InternetAddress.loopbackIPv4,
+        deviceName: '测试设备',
       );
       addTearDown(share.close);
       addTearDown(sender.dispose);
       addTearDown(receiver.dispose);
-      final code = share.codeFor('127.0.0.1');
-      final received = await receiver.receive(code);
-      expect(received.toJson(), snapshot.toJson());
-      final wrongCode = LanSyncConnection(
-        '127.0.0.1',
-        share.port,
-        Uint8List(32),
-      ).encode();
-      await expectLater(
-        receiver.receive(wrongCode),
-        throwsA(isA<LanSyncException>()),
+      final devices = await receiver.discover(
+        target: InternetAddress.loopbackIPv4,
+        timeout: const Duration(milliseconds: 900),
       );
-      // 错误密钥没有关闭整个共享，也没有改变发送的数据。
-      expect((await receiver.receive(code)).toJson(), snapshot.toJson());
+      expect(devices, hasLength(1));
+      expect(devices.single.name, '测试设备');
+      final received = await receiver.receive(devices.single);
+      expect(received.toJson(), snapshot.toJson());
+      expect(
+        (await receiver.receive(devices.single)).toJson(),
+        snapshot.toJson(),
+      );
       await share.close();
+      expect(
+        await receiver.discover(
+          target: InternetAddress.loopbackIPv4,
+          timeout: const Duration(milliseconds: 300),
+        ),
+        isEmpty,
+      );
       await expectLater(
-        receiver.receive(code),
+        receiver.receive(devices.single),
         throwsA(isA<LanSyncException>()),
       );
     },
@@ -237,13 +243,13 @@ void main() {
       addTearDown(server.close);
       final receiver = LanSyncTransport();
       addTearDown(receiver.dispose);
-      final code = LanSyncConnection(
-        '127.0.0.1',
-        server.port,
-        Uint8List(32),
-      ).encode();
+      final device = LanSyncDevice(
+        name: '断开设备',
+        host: '127.0.0.1',
+        port: server.port,
+      );
       await expectLater(
-        receiver.receive(code),
+        receiver.receive(device),
         throwsA(isA<LanSyncException>()),
       );
       expect((await DeadlineRepository().load()).single.id, 'schedule');

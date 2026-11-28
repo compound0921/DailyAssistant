@@ -223,25 +223,29 @@ class XuexitongService {
       await _fetchCourses(session);
     } catch (_) {}
 
-    if (workTasks != null) workWatch.stop();
-
     final practiceWatch = Stopwatch()..start();
     final practiceFuture = _fetchPracticeActivities(
       session,
       warnings,
       diagnostics,
     );
-    final fallbackFuture = workTasks == null
-        ? _fetchFallbackTasks(
-            session,
-            warnings,
-            diagnostics,
-          ).whenComplete(workWatch.stop)
-        : Future<List<ChaoxingTaskItem>>.value(const []);
+    // 总列表请求成功也可能缺少新发布的任务，始终检查课程列表补齐。
+    final fallbackFuture = _fetchFallbackTasks(
+      session,
+      warnings,
+      diagnostics,
+    ).whenComplete(workWatch.stop);
 
     final practice = await practiceFuture;
     practiceWatch.stop();
-    final resolvedWorkTasks = workTasks ?? await fallbackFuture;
+    final courseTasks = await fallbackFuture;
+    final resolvedWorkTasks = _mergeWorkTasks(
+      workTasks ?? const [],
+      courseTasks,
+    );
+    diagnostics.add(
+      '任务总列表：${workTasks?.length ?? 0} 条，课程列表：${courseTasks.length} 条',
+    );
     final tasks = [...resolvedWorkTasks, ...practice.tasks];
     diagnostics.add('作业/考试任务：${resolvedWorkTasks.length} 条');
     diagnostics.add(
@@ -266,6 +270,37 @@ class XuexitongService {
       diagnostics: diagnostics,
       reconciledCourseNames: practice.reconciledCourseNames,
     );
+  }
+
+  List<ChaoxingTaskItem> _mergeWorkTasks(
+    List<ChaoxingTaskItem> feed,
+    List<ChaoxingTaskItem> courses,
+  ) {
+    final seen = <String>{};
+    final result = <ChaoxingTaskItem>[];
+    for (final task in [...feed, ...courses]) {
+      final url = task.doTaskUrl.trim();
+      final uri = Uri.tryParse(url);
+      final params = uri?.queryParameters.map(
+        (key, value) => MapEntry(key.toLowerCase(), value),
+      );
+      final ref = params?['taskrefid'];
+      final course = params?['courseid'];
+      final clazz = params?['classid'];
+      final keys = <String>{
+        if (task.id.trim().isNotEmpty) 'id:${task.id.trim()}',
+        if (url.isNotEmpty) 'url:$url',
+        if (ref != null && course != null && clazz != null)
+          'task:${task.type}:$course:$clazz:$ref',
+      };
+      if (keys.any(seen.contains)) {
+        seen.addAll(keys);
+        continue;
+      }
+      seen.addAll(keys);
+      result.add(task);
+    }
+    return result;
   }
 
   /// 把最近一次同步的诊断留档，方便重启后回看（也便于排查某门课为什么没导入）。

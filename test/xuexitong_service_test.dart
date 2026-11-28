@@ -265,8 +265,40 @@ void main() {
       ),
     };
     final result = await harness.service.fetchTasks();
-    expect(result.tasks, hasLength(300));
+    expect(result.tasks, hasLength(51)); // 重复的总列表页去重，再补充课程作业。
     expect(result.warnings.join(), contains('300 条上限'));
     expect(result.usedFallback, isFalse);
   });
+
+  test(
+    'successful but incomplete feed is supplemented by course tasks',
+    () async {
+      harness.feed = {
+        'result': 1,
+        'data': [
+          {
+            'id': 'existing-feed-id',
+            'title': '示例作业',
+            'coursename': '示例课程',
+            'type': 'work',
+            'status': 0,
+            'dotaskurl': _url,
+          },
+        ],
+      };
+      harness.api.work.add(
+        const ChaoxingCourseTask(
+          title: '最新作业',
+          url: 'https://mooc1.chaoxing.com/work/latest',
+          type: 'work',
+          statusText: 'uncommitted',
+        ),
+      );
+      final result = await harness.service.fetchTasks();
+      expect(result.usedFallback, isFalse);
+      expect(result.tasks.map((task) => task.title), ['示例作业', '最新作业']);
+      expect(result.tasks.first.id, 'existing-feed-id');
+      expect(result.tasks.last.endTime, DateTime(2099, 11, 20, 23, 59));
+    },
+  );
 }
